@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import traceback
 from decimal import Decimal
 
@@ -20,6 +21,11 @@ from .serializers import (
 )
 
 logger = logging.getLogger(__name__)
+
+GEMINI_API_URL = (
+    "https://generativelanguage.googleapis.com/v1beta/models/"
+    "gemini-3.5-flash-lite:generateContent"
+)
 
 
 def _redact_sensitive_values(value):
@@ -59,6 +65,47 @@ def _gemini_exception_response(error, request, operation):
             traceback.format_exc()
         )
     return JsonResponse(error_response, status=500)
+
+
+def _gemini_response_text(upstream):
+    response_data = upstream.json()
+    if not isinstance(response_data, dict):
+        raise ValueError("Gemini devolvió una respuesta inválida.")
+
+    candidates = response_data.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        raise ValueError("Gemini no devolvió candidatos.")
+
+    candidate = candidates[0]
+    if not isinstance(candidate, dict):
+        raise ValueError("Gemini devolvió un candidato inválido.")
+
+    content = candidate.get("content")
+    if not isinstance(content, dict):
+        raise ValueError("Gemini devolvió contenido inválido.")
+
+    parts = content.get("parts")
+    if not isinstance(parts, list):
+        raise ValueError("Gemini devolvió partes inválidas.")
+
+    for part in parts:
+        if isinstance(part, dict):
+            text = part.get("text")
+            if isinstance(text, str) and text.strip():
+                return text.strip()
+
+    raise ValueError("Gemini no devolvió texto.")
+
+
+def _parse_gemini_json(text):
+    fenced_json = re.fullmatch(
+        r"```(?:json)?\s*(.*?)\s*```",
+        text.strip(),
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    if fenced_json:
+        text = fenced_json.group(1).strip()
+    return json.loads(text)
 
 
 class ProductoViewSet(viewsets.ModelViewSet):
@@ -150,8 +197,7 @@ class AnalisisInventarioView(APIView):
                 f"Productos: {json.dumps(inventory, ensure_ascii=False)}"
             )
             upstream = requests.post(
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                "gemini-3.5-flash-lite:generateContent",
+                GEMINI_API_URL,
                 json={"contents": [{"parts": [{"text": prompt}]}]},
                 headers={"x-goog-api-key": api_key},
                 timeout=(5, 25),
@@ -162,8 +208,8 @@ class AnalisisInventarioView(APIView):
                     "Gemini inventory analysis",
                 )
 
-            content = upstream.json()["candidates"][0]["content"]["parts"][0]["text"]
-            analysis = json.loads(content)
+            content = _gemini_response_text(upstream)
+            analysis = _parse_gemini_json(content)
             if (
                 not isinstance(analysis, dict)
                 or not isinstance(analysis.get("resumen"), str)
@@ -290,8 +336,7 @@ class ChatInventarioView(APIView):
                 {"role": "user", "parts": [{"text": mensaje}]}
             ]
             upstream = requests.post(
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                "gemini-3.5-flash-lite:generateContent",
+                GEMINI_API_URL,
                 json={
                     "systemInstruction": {"parts": [{"text": system_instruction}]},
                     "contents": contents,
@@ -305,10 +350,7 @@ class ChatInventarioView(APIView):
                     "Gemini inventory chat",
                 )
 
-            respuesta = upstream.json()["candidates"][0]["content"]["parts"][0]["text"]
-            if not isinstance(respuesta, str) or not respuesta.strip():
-                raise ValueError("Gemini devolvió una respuesta vacía.")
-            return Response({"respuesta": respuesta.strip()})
+            return Response({"respuesta": _gemini_response_text(upstream)})
         except Exception as error:
             return _gemini_exception_response(
                 error,

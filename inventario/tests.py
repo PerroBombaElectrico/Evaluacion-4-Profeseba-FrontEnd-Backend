@@ -403,8 +403,10 @@ class AnalisisInventarioApiTests(TestCase):
                 "content": {
                     "parts": [{
                         "text": (
+                            "```json\n"
                             '{"resumen":"Revisar stock","alertas_stock":[],"'
-                            'productos_mayor_valor":[],"recomendaciones":[]}'
+                            'productos_mayor_valor":[],"recomendaciones":[]}\n'
+                            "```"
                         )
                     }]
                 }
@@ -448,6 +450,19 @@ class AnalisisInventarioApiTests(TestCase):
                 "stock": 4,
             }],
         )
+
+    @patch("inventario.api_views.requests.post")
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
+    def test_incomplete_gemini_response_returns_detail_without_keyerror(self, post):
+        Producto.objects.create(nombre="Teclado", precio=Decimal("20.00"), stock=4)
+        upstream = Mock(ok=True)
+        upstream.json.return_value = {"candidates": [{}]}
+        post.return_value = upstream
+
+        response = self.client.post(self.url, {}, format="json")
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["error"], "Gemini devolvió contenido inválido.")
 
     @patch("inventario.api_views.requests.post")
     @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
@@ -641,6 +656,22 @@ class ChatInventarioApiTests(TestCase):
         self.assertIn('"precio": "12.50"', inventory_context)
         self.assertIn('"categoria": "Tecnología"', inventory_context)
         self.assertIn('"descripcion": "Mecánico"', inventory_context)
+
+    @patch("inventario.api_views.requests.post")
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
+    def test_missing_gemini_candidates_returns_error_detail(self, post):
+        upstream = Mock(ok=True)
+        upstream.json.return_value = {}
+        post.return_value = upstream
+
+        response = self.client.post(
+            self.url,
+            {"mensaje": "¿Qué productos hay?"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["error"], "Gemini no devolvió candidatos.")
 
     @patch("inventario.api_views.requests.post")
     @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
