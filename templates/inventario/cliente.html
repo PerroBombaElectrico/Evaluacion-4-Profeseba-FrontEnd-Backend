@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Cliente API de inventario</title>
+    <style>
+        :root { color-scheme: light; font-family: system-ui, sans-serif; }
+        body { background: #f8fafc; color: #172033; margin: 0; padding: 2rem 1rem; }
+        main { margin: auto; max-width: 1100px; }
+        .card { background: white; border: 1px solid #dbe3ee; border-radius: .75rem; margin-bottom: 1rem; padding: 1.25rem; }
+        form { display: grid; gap: .75rem; max-width: 420px; }
+        label { display: grid; gap: .3rem; font-weight: 600; }
+        input, button { border: 1px solid #b8c5d6; border-radius: .4rem; font: inherit; padding: .6rem; }
+        button { background: #2563eb; border-color: #2563eb; color: white; cursor: pointer; font-weight: 600; }
+        button:disabled { cursor: not-allowed; opacity: .55; }
+        .actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
+        .secondary { background: white; color: #1d4ed8; }
+        .status { min-height: 1.5rem; }
+        .error { color: #b91c1c; }
+        .success { color: #15803d; }
+        .analysis { line-height: 1.6; }
+        .analysis h3 { margin-bottom: .25rem; }
+        .analysis ul { margin-top: .25rem; }
+        .charts { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); margin-top: 1rem; }
+        .chart { min-width: 0; }
+        .filters { margin-top: 1rem; }
+        .spinner { animation: spin .8s linear infinite; border: 2px solid #bfdbfe; border-radius: 50%; border-top-color: #2563eb; display: inline-block; height: .85rem; margin-right: .4rem; width: .85rem; vertical-align: -.1rem; }
+        .products { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin-top: 1rem; }
+        .product { border: 1px solid #dbe3ee; border-radius: .5rem; padding: 1rem; }
+        .product h3 { margin-top: 0; }
+        .price { color: #047857; font-weight: 700; }
+        .skeleton { animation: pulse 1.2s ease-in-out infinite; background: #e2e8f0; border-radius: .3rem; height: 1rem; margin: .6rem 0; }
+        @keyframes pulse { 50% { opacity: .45; } }
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>Cliente JavaScript para la API</h1>
+        <p>Inicia sesión con un usuario de Django para consultar los productos protegidos.</p>
+
+        <section class="card" aria-labelledby="login-title">
+            <h2 id="login-title">Autenticación JWT</h2>
+            <form id="login-form">
+                <label for="username">Usuario</label>
+                <input id="username" name="username" autocomplete="username" required>
+                <label for="password">Contraseña</label>
+                <input id="password" name="password" type="password" autocomplete="current-password" required>
+                <button id="login-button" type="submit">Obtener token</button>
+            </form>
+            <p id="status" class="status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="card" aria-labelledby="products-title">
+            <h2 id="products-title">Productos protegidos</h2>
+            <div class="actions">
+                <button id="load-products" type="button" disabled>Cargar productos</button>
+                <button id="analyze-inventory" type="button" disabled>Analizar inventario con IA</button>
+                <button id="logout" class="secondary" type="button">Cerrar sesión</button>
+            </div>
+            <div id="loader" hidden aria-label="Cargando productos" aria-live="polite">
+                <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
+            </div>
+            <div id="products" class="products"></div>
+            <label class="filters" for="product-filter">Filtro y orden de gráficos
+                <select id="product-filter">
+                    <option value="all">Todos los productos</option>
+                    <option value="critical">Solo stock crítico (&lt; 10)</option>
+                    <option value="value">Ordenar por mayor valor</option>
+                </select>
+            </label>
+            <div class="charts">
+                <article class="chart">
+                    <h3>Stock disponible por producto</h3>
+                    <canvas id="stock-chart" aria-label="Gráfico de stock por producto"></canvas>
+                </article>
+                <article class="chart">
+                    <h3>Valor del inventario por producto</h3>
+                    <canvas id="value-chart" aria-label="Gráfico de valor del inventario"></canvas>
+                </article>
+            </div>
+            <p id="analysis-status" class="status" role="status" aria-live="polite"></p>
+            <div id="analysis-result" class="analysis"></div>
+        </section>
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+    <script>
+        const ACCESS_TOKEN_KEY = "inventario_access_token";
+        const REFRESH_TOKEN_KEY = "inventario_refresh_token";
+        const loginForm = document.querySelector("#login-form");
+        const loginButton = document.querySelector("#login-button");
+        const loadButton = document.querySelector("#load-products");
+        const analyzeButton = document.querySelector("#analyze-inventory");
+        const logoutButton = document.querySelector("#logout");
+        const productFilter = document.querySelector("#product-filter");
+        const statusElement = document.querySelector("#status");
+        const analysisStatus = document.querySelector("#analysis-status");
+        const analysisResult = document.querySelector("#analysis-result");
+        const loaderElement = document.querySelector("#loader");
+        const productsElement = document.querySelector("#products");
+        let productsData = [];
+        let stockChart;
+        let valueChart;
+
+        function setStatus(message, isError = false) {
+            statusElement.textContent = message;
+            statusElement.className = `status ${isError ? "error" : "success"}`;
+        }
+
+        function setAuthenticated(authenticated) {
+            loadButton.disabled = !authenticated;
+            analyzeButton.disabled = !authenticated;
+        }
+
+        async function readResponse(response) {
+            const data = await response.json().catch(() => ({}));
+            return { response, data };
+        }
+
+        async function refreshAccessToken() {
+            const refresh = localStorage.getItem(REFRESH_TOKEN_KEY);
+            if (!refresh) return false;
+
+            const response = await fetch("/api/token/refresh/", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ refresh })
+            });
+            const { data } = await readResponse(response);
+            if (!response.ok || !data.access) return false;
+
+            localStorage.setItem(ACCESS_TOKEN_KEY, data.access);
+            return true;
+        }
+
+        async function fetchProducts(retry = true) {
+            const access = localStorage.getItem(ACCESS_TOKEN_KEY);
+            if (!access) return null;
+
+            const result = await readResponse(await fetch("/api/productos/", {
+                headers: { "Authorization": `Bearer ${access}` }
+            }));
+            if (result.response.status === 401 && retry && await refreshAccessToken()) {
+                return fetchProducts(false);
+            }
+            return result;
+        }
+
+        function inventoryValue(product) {
+            return Number(product.precio || 0) * Number(product.stock || 0);
+        }
+
+        function getVisibleProducts() {
+            let visible = [...productsData];
+            if (productFilter.value === "critical") {
+                visible = visible.filter((product) => Number(product.stock) < 10);
+            } else if (productFilter.value === "value") {
+                visible.sort((a, b) => inventoryValue(b) - inventoryValue(a));
+            }
+            return visible;
+        }
+
+        function formatCurrency(value) {
+            return new Intl.NumberFormat("es-CL", {
+                style: "currency",
+                currency: "CLP",
+                maximumFractionDigits: 0
+            }).format(value);
+        }
+
+        function renderCharts(products) {
+            const labels = products.map((product) => product.nombre || "Producto sin nombre");
+            const stockValues = products.map((product) => Number(product.stock || 0));
+            const stockColors = stockValues.map((stock) => stock < 10 ? "#ef4444" : "#2563eb");
+            const inventoryValues = products.map(inventoryValue);
+
+            if (stockChart) stockChart.destroy();
+            if (valueChart) valueChart.destroy();
+            stockChart = new Chart(document.querySelector("#stock-chart"), {
+                type: "bar",
+                data: {
+                    labels,
+                    datasets: [{
+                        label: "Unidades disponibles",
+                        data: stockValues,
+                        backgroundColor: stockColors
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        tooltip: {
+                            callbacks: {
+                                label: (context) => `Stock: ${context.parsed.y} unidades${context.parsed.y < 10 ? " (crítico)" : ""}`
+                            }
+                        }
+                    },
+                    scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+                }
+            });
+            valueChart = new Chart(document.querySelector("#value-chart"), {
+                type: "doughnut",
+                data: {
+                    labels,
+                    datasets: [{
+                        label: "Valor del inventario",
+                        data: inventoryValues,
+                        backgroundColor: products.map((_, index) =>
+                            ["#2563eb", "#0f766e", "#d97706", "#7c3aed", "#0891b2"][index % 5]
+                        )
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        tooltip: {
+                            callbacks: {
+                                label: (context) => `${context.label}: ${formatCurrency(context.parsed)}`
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        function renderProducts() {
+            const products = getVisibleProducts();
+            productsElement.replaceChildren();
+            if (!Array.isArray(products) || products.length === 0) {
+                productsElement.textContent = "No hay productos registrados.";
+            } else {
+                products.forEach((product) => {
+                    const card = document.createElement("article");
+                    card.className = "product";
+                    const name = document.createElement("h3");
+                    name.textContent = product.nombre || "Producto sin nombre";
+                    const price = document.createElement("p");
+                    price.className = "price";
+                    price.textContent = `${formatCurrency(Number(product.precio || 0))} CLP`;
+                    const stock = document.createElement("p");
+                    stock.textContent = `Stock disponible: ${product.stock ?? "N/A"}`;
+                    card.append(name, price, stock);
+                    productsElement.append(card);
+                });
+            }
+            renderCharts(products);
+        }
+
+        function appendAnalysisSection(title, items, formatter) {
+            const section = document.createElement("section");
+            const heading = document.createElement("h3");
+            heading.textContent = title;
+            section.append(heading);
+            if (!items.length) {
+                const empty = document.createElement("p");
+                empty.textContent = "Sin hallazgos.";
+                section.append(empty);
+            } else {
+                const list = document.createElement("ul");
+                items.forEach((item) => {
+                    const row = document.createElement("li");
+                    row.textContent = formatter(item);
+                    list.append(row);
+                });
+                section.append(list);
+            }
+            analysisResult.append(section);
+        }
+
+        loginForm.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            loginButton.disabled = true;
+            setStatus("Autenticando...");
+            try {
+                const response = await fetch("/api/token/", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        username: loginForm.username.value.trim(),
+                        password: loginForm.password.value
+                    })
+                });
+                const { data } = await readResponse(response);
+                if (!response.ok || !data.access || !data.refresh) {
+                    setStatus(data.detail || "No fue posible iniciar sesión.", true);
+                    return;
+                }
+                localStorage.setItem(ACCESS_TOKEN_KEY, data.access);
+                localStorage.setItem(REFRESH_TOKEN_KEY, data.refresh);
+                setAuthenticated(true);
+                setStatus("Autenticación correcta.");
+            } catch {
+                setStatus("No se pudo conectar con la API.", true);
+            } finally {
+                loginButton.disabled = false;
+            }
+        });
+
+        loadButton.addEventListener("click", async () => {
+            loadButton.disabled = true;
+            loaderElement.hidden = false;
+            productsElement.replaceChildren();
+            try {
+                const result = await fetchProducts();
+                if (!result || !result.response.ok) {
+                    localStorage.removeItem(ACCESS_TOKEN_KEY);
+                    localStorage.removeItem(REFRESH_TOKEN_KEY);
+                    setStatus("La sesión expiró. Inicia sesión nuevamente.", true);
+                    setAuthenticated(false);
+                    return;
+                }
+                productsData = Array.isArray(result.data) ? result.data : [];
+                renderProducts();
+                setStatus("Productos cargados correctamente.");
+            } catch {
+                setStatus("No se pudo conectar con la API.", true);
+            } finally {
+                loaderElement.hidden = true;
+                loadButton.disabled = !localStorage.getItem(ACCESS_TOKEN_KEY);
+            }
+        });
+
+        productFilter.addEventListener("change", renderProducts);
+
+        analyzeButton.addEventListener("click", async () => {
+            analyzeButton.disabled = true;
+            analysisStatus.innerHTML = '<span class="spinner" aria-hidden="true"></span>Analizando inventario...';
+            analysisStatus.className = "status";
+            analysisResult.replaceChildren();
+            try {
+                let access = localStorage.getItem(ACCESS_TOKEN_KEY);
+                let response = await fetch("/api/analisis-inventario/", {
+                    method: "POST",
+                    headers: { "Authorization": `Bearer ${access}` }
+                });
+                if (response.status === 401 && await refreshAccessToken()) {
+                    access = localStorage.getItem(ACCESS_TOKEN_KEY);
+                    response = await fetch("/api/analisis-inventario/", {
+                        method: "POST",
+                        headers: { "Authorization": `Bearer ${access}` }
+                    });
+                }
+                const { data } = await readResponse(response);
+                if (!response.ok) {
+                    analysisStatus.textContent = data.error?.detail || "No fue posible analizar el inventario.";
+                    analysisStatus.className = "status error";
+                    return;
+                }
+
+                const analysis = data.analisis;
+                analysisStatus.textContent = `Análisis completado. Valor del inventario: ${formatCurrency(Number(data.metricas.valor_total_inventario))}.`;
+                analysisStatus.className = "status success";
+                const summary = document.createElement("p");
+                summary.textContent = analysis.resumen;
+                analysisResult.append(summary);
+                appendAnalysisSection("Alertas de stock", analysis.alertas_stock, (item) =>
+                    `${item.producto}: stock ${item.stock} (${item.prioridad}). ${item.motivo}`
+                );
+                appendAnalysisSection("Productos con mayor valor", analysis.productos_mayor_valor, (item) =>
+                    `${item.producto}: ${formatCurrency(Number(item.valor_inventario))}. ${item.motivo}`
+                );
+                appendAnalysisSection("Recomendaciones de reposición", analysis.recomendaciones, (item) =>
+                    `${item.producto}: ${item.accion} (${item.cantidad_sugerida} unidades). ${item.justificacion}`
+                );
+            } catch {
+                analysisStatus.textContent = "No se pudo conectar con el servicio de análisis.";
+                analysisStatus.className = "status error";
+            } finally {
+                analyzeButton.disabled = !localStorage.getItem(ACCESS_TOKEN_KEY);
+            }
+        });
+
+        logoutButton.addEventListener("click", () => {
+            localStorage.removeItem(ACCESS_TOKEN_KEY);
+            localStorage.removeItem(REFRESH_TOKEN_KEY);
+            productsElement.replaceChildren();
+            productsData = [];
+            if (stockChart) stockChart.destroy();
+            if (valueChart) valueChart.destroy();
+            stockChart = valueChart = null;
+            analysisResult.replaceChildren();
+            analysisStatus.textContent = "";
+            setAuthenticated(false);
+            setStatus("Sesión cerrada.");
+        });
+
+        setAuthenticated(Boolean(localStorage.getItem(ACCESS_TOKEN_KEY)));
+    </script>
+</body>
+</html>

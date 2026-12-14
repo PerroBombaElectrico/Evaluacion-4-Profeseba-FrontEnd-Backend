@@ -1,0 +1,47 @@
+{% extends 'inventario/base.html' %}
+{% load formatos %}
+
+{% block title %}{{ producto.nombre }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <div class="eyebrow">Detalle</div>
+        <h1>{{ producto.nombre }}</h1>
+        <p class="lead">{{ producto.descripcion|default:'Sin descripción registrada.' }}</p>
+    </div>
+    <div class="actions">
+        <a class="btn btn-secondary" href="{% url 'inventario:producto_actualizar' producto.pk %}">Editar</a>
+        <a class="btn btn-danger" href="{% url 'inventario:producto_eliminar' producto.pk %}">Eliminar</a>
+    </div>
+</div>
+
+<div class="panel">
+    <div class="form-grid">
+        <div class="form-row">
+            <label>Nombre</label>
+            <div class="form-control" style="background: #f8fafc;">{{ producto.nombre }}</div>
+        </div>
+        <div class="form-row">
+            <label>Categoría</label>
+            <div class="form-control" style="background: #f8fafc;">{{ producto.categoria|default:'General' }}</div>
+        </div>
+        <div class="form-row">
+            <label>Precio</label>
+            <div class="form-control" style="background: #f8fafc;">{{ producto.precio|pesos_chilenos }}</div>
+        </div>
+        <div class="form-row">
+            <label>Stock</label>
+            <div class="form-control" style="background: #f8fafc;">{{ producto.stock }} unidades</div>
+        </div>
+        <div class="form-row">
+            <label>Fecha de creación</label>
+            <div class="form-control" style="background: #f8fafc;">{{ producto.fecha_creacion|date:'d/m/Y H:i' }}</div>
+        </div>
+        <div class="form-row">
+            <label>Última actualización</label>
+            <div class="form-control" style="background: #f8fafc;">{{ producto.fecha_actualizacion|date:'d/m/Y H:i' }}</div>
+        </div>
+    </div>
+</div>
+{% endblock %}
