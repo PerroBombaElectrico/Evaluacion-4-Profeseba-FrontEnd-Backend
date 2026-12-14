@@ -31,7 +31,7 @@ CSRF_TRUSTED_ORIGINS = [
     origin.strip()
     for origin in os.getenv(
         "CSRF_TRUSTED_ORIGINS",
-        "https://evaluacion-1-ashy.vercel.app",
+        "https://evaluacion-4-profeseba-front-end-backend-7j62agmcc-wayando.vercel.app",
     ).split(",")
     if origin.strip()
 ]

@@ -87,6 +87,9 @@
 
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
     <script>
+        const API_BASE_URL = ["localhost", "127.0.0.1"].includes(window.location.hostname)
+            ? window.location.origin
+            : "https://evaluacion-4-profeseba-front-end-backend-7j62agmcc-wayando.vercel.app";
         const ACCESS_TOKEN_KEY = "inventario_access_token";
         const REFRESH_TOKEN_KEY = "inventario_refresh_token";
         const loginForm = document.querySelector("#login-form");
@@ -123,7 +126,7 @@
             const refresh = localStorage.getItem(REFRESH_TOKEN_KEY);
             if (!refresh) return false;
 
-            const response = await fetch("/api/token/refresh/", {
+            const response = await fetch(`${API_BASE_URL}/api/token/refresh/`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ refresh })
@@ -139,7 +142,7 @@
             const access = localStorage.getItem(ACCESS_TOKEN_KEY);
             if (!access) return null;
 
-            const result = await readResponse(await fetch("/api/productos/", {
+            const result = await readResponse(await fetch(`${API_BASE_URL}/api/productos/`, {
                 headers: { "Authorization": `Bearer ${access}` }
             }));
             if (result.response.status === 401 && retry && await refreshAccessToken()) {
@@ -274,7 +277,7 @@
             loginButton.disabled = true;
             setStatus("Autenticando...");
             try {
-                const response = await fetch("/api/token/", {
+                const response = await fetch(`${API_BASE_URL}/api/token/`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
@@ -331,13 +334,13 @@
             analysisResult.replaceChildren();
             try {
                 let access = localStorage.getItem(ACCESS_TOKEN_KEY);
-                let response = await fetch("/api/analisis-inventario/", {
+                let response = await fetch(`${API_BASE_URL}/api/analisis-inventario/`, {
                     method: "POST",
                     headers: { "Authorization": `Bearer ${access}` }
                 });
                 if (response.status === 401 && await refreshAccessToken()) {
                     access = localStorage.getItem(ACCESS_TOKEN_KEY);
-                    response = await fetch("/api/analisis-inventario/", {
+                    response = await fetch(`${API_BASE_URL}/api/analisis-inventario/`, {
                         method: "POST",
                         headers: { "Authorization": `Bearer ${access}` }
                     });
