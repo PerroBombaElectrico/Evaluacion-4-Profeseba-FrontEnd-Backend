@@ -1,0 +1,86 @@
+{% extends 'inventario/base.html' %}
+{% load formatos %}
+
+{% block title %}Productos{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div>
+        <div class="eyebrow">Inventario</div>
+        <h1>Productos</h1>
+        <p class="lead">Consulta, busca y administra el catálogo de la tienda.</p>
+    </div>
+    <a class="btn btn-primary" href="{% url 'inventario:producto_crear' %}">Nuevo producto</a>
+</div>
+
+<div class="panel" style="margin-bottom: 1rem;">
+    <form method="get" class="summary">
+        <input class="form-control" type="text" name="q" value="{{ query|default:'' }}" placeholder="Buscar por nombre">
+        <button class="btn btn-secondary" type="submit">Buscar</button>
+        {% if query %}
+        <a class="btn btn-secondary" href="{% url 'inventario:producto_lista' %}">Limpiar</a>
+        {% endif %}
+    </form>
+</div>
+
+{% if productos %}
+<div class="panel table-wrap">
+    <table>
+        <thead>
+            <tr>
+                <th>Nombre</th>
+                <th>Categoría</th>
+                <th>Precio</th>
+                <th>Stock</th>
+                <th>Acciones</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for producto in productos %}
+            <tr>
+                <td>
+                    <strong>{{ producto.nombre }}</strong><br>
+                    <span class="muted">{{ producto.descripcion|default:'Sin descripción'|truncatechars:70 }}</span>
+                </td>
+                <td>{{ producto.categoria|default:'General' }}</td>
+                <td>{{ producto.precio|pesos_chilenos }}</td>
+                <td>
+                    {% if producto.stock > 0 %}
+                    <span class="badge badge-success">{{ producto.stock }} unidades</span>
+                    {% else %}
+                    <span class="badge badge-danger">Agotado</span>
+                    {% endif %}
+                </td>
+                <td>
+                    <div class="actions">
+                        <a class="btn btn-secondary btn-inline" href="{% url 'inventario:producto_detalle' producto.pk %}">Ver</a>
+                        <a class="btn btn-secondary btn-inline" href="{% url 'inventario:producto_actualizar' producto.pk %}">Editar</a>
+                        <a class="btn btn-danger btn-inline" href="{% url 'inventario:producto_eliminar' producto.pk %}">Eliminar</a>
+                    </div>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+{% if productos.has_other_pages %}
+<div class="panel" style="margin-top: 1rem; display:flex; justify-content:space-between; flex-wrap: wrap; gap: 0.5rem;">
+    {% if productos.has_previous %}
+    <a class="btn btn-secondary" href="?page={{ productos.previous_page_number }}{% if query %}&q={{ query }}{% endif %}">Anterior</a>
+    {% endif %}
+    <span class="muted">Página {{ productos.number }} de {{ productos.paginator.num_pages }}</span>
+    {% if productos.has_next %}
+    <a class="btn btn-secondary" href="?page={{ productos.next_page_number }}{% if query %}&q={{ query }}{% endif %}">Siguiente</a>
+    {% endif %}
+</div>
+{% endif %}
+
+{% else %}
+<div class="panel empty-state">
+    <h2>No hay productos registrados</h2>
+    <p>Agrega el primer producto para iniciar tu inventario.</p>
+    <a class="btn btn-primary" href="{% url 'inventario:producto_crear' %}">Crear producto</a>
+</div>
+{% endif %}
+{% endblock %}

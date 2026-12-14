@@ -1,0 +1,46 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Tienda{% endblock %} | Panel de gestión</title>
+    <link rel="stylesheet" href="{% static 'inventario/css/styles.css' %}">
+</head>
+<body>
+    <header class="topbar">
+        <div class="container topbar-inner">
+            <div class="brand">Tienda ES02</div>
+            <nav class="nav" aria-label="Navegación principal">
+                <a href="{% url 'inventario:inicio' %}">Inicio</a>
+                <a href="{% url 'inventario:producto_lista' %}">Productos</a>
+                <a href="{% url 'inventario:venta_lista' %}">Ventas</a>
+                <a href="{% url 'inventario:reporte_ventas' %}">Reporte</a>
+                <a href="/admin/">Admin</a>
+                {% if user.is_authenticated %}
+                <form method="post" action="{% url 'logout' %}" style="display: inline;">
+                    {% csrf_token %}
+                    <button class="nav-link-button" type="submit">Cerrar sesión</button>
+                </form>
+                {% else %}
+                <a href="{% url 'login' %}">Iniciar sesión</a>
+                {% endif %}
+            </nav>
+        </div>
+    </header>
+
+    <main class="main">
+        <div class="container">
+            {% if messages %}
+            <div class="messages">
+                {% for message in messages %}
+                <div class="message {% if message.tags %}{{ message.tags }}{% endif %}">{{ message }}</div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            {% block content %}{% endblock %}
+        </div>
+    </main>
+</body>
+</html>
