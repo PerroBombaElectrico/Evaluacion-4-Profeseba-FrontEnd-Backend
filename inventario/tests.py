@@ -391,7 +391,7 @@ class AnalisisInventarioApiTests(TestCase):
         self.assertEqual(response.json()["error"], "GEMINI_API_KEY no está configurada.")
 
     @patch("inventario.api_views.requests.post")
-    @patch.dict("os.environ", {"GEMINI_API_KEY": " test-key "})
+    @patch.dict("os.environ", {"GEMINI_API_KEY": " AQtest-key "})
     def test_returns_ai_analysis_and_real_inventory_metrics(self, post):
         Producto.objects.create(nombre="Teclado", precio=Decimal("20.00"), stock=4)
         upstream = Mock()
@@ -421,7 +421,11 @@ class AnalisisInventarioApiTests(TestCase):
         self.assertEqual(
             post.call_args.args[0],
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            "gemini-3.5-flash-lite:generateContent?key=test-key",
+            "gemini-3.5-flash-lite:generateContent",
+        )
+        self.assertEqual(
+            post.call_args.kwargs["headers"],
+            {"x-goog-api-key": "AQtest-key"},
         )
         payload = post.call_args.kwargs["json"]
         self.assertEqual(list(payload), ["contents"])
@@ -430,7 +434,6 @@ class AnalisisInventarioApiTests(TestCase):
         self.assertEqual(len(payload["contents"][0]["parts"]), 1)
         self.assertEqual(list(payload["contents"][0]["parts"][0]), ["text"])
         self.assertIn("Teclado", payload["contents"][0]["parts"][0]["text"])
-        self.assertNotIn("headers", post.call_args.kwargs)
 
     @patch("inventario.api_views.requests.post")
     @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})
@@ -556,7 +559,7 @@ class ChatInventarioApiTests(TestCase):
         self.assertEqual(response.json()["error"], "GEMINI_API_KEY no está configurada.")
 
     @patch("inventario.api_views.requests.post")
-    @patch.dict("os.environ", {"GEMINI_API_KEY": " test-key "})
+    @patch.dict("os.environ", {"GEMINI_API_KEY": " AIzaSytest-key "})
     def test_answers_with_current_inventory_and_conversation_history(self, post):
         Producto.objects.create(
             nombre="Teclado",
@@ -600,7 +603,11 @@ class ChatInventarioApiTests(TestCase):
         self.assertEqual(
             post.call_args.args[0],
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            "gemini-3.5-flash-lite:generateContent?key=test-key",
+            "gemini-3.5-flash-lite:generateContent",
+        )
+        self.assertEqual(
+            post.call_args.kwargs["headers"],
+            {"x-goog-api-key": "AIzaSytest-key"},
         )
         payload = post.call_args.kwargs["json"]
         self.assertEqual(

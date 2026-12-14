@@ -151,8 +151,9 @@ class AnalisisInventarioView(APIView):
             )
             upstream = requests.post(
                 "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"gemini-3.5-flash-lite:generateContent?key={api_key}",
+                "gemini-3.5-flash-lite:generateContent",
                 json={"contents": [{"parts": [{"text": prompt}]}]},
+                headers={"x-goog-api-key": api_key},
                 timeout=8,
             )
             if not upstream.ok:
@@ -290,11 +291,12 @@ class ChatInventarioView(APIView):
             ]
             upstream = requests.post(
                 "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"gemini-3.5-flash-lite:generateContent?key={api_key}",
+                "gemini-3.5-flash-lite:generateContent",
                 json={
                     "systemInstruction": {"parts": [{"text": system_instruction}]},
                     "contents": contents,
                 },
+                headers={"x-goog-api-key": api_key},
                 timeout=8,
             )
             if not upstream.ok:
