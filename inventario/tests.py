@@ -1,5 +1,6 @@
 from decimal import Decimal
 from io import StringIO
+import json
 from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
@@ -417,7 +418,7 @@ class AnalisisInventarioApiTests(TestCase):
         self.assertEqual(response.data["metricas"]["valor_total_inventario"], "80.00")
         self.assertEqual(response.data["metricas"]["productos_con_stock_critico"], 1)
         self.assertEqual(response.data["analisis"]["resumen"], "Revisar stock")
-        self.assertEqual(post.call_args.kwargs["timeout"], 8)
+        self.assertEqual(post.call_args.kwargs["timeout"], (5, 25))
         self.assertEqual(
             post.call_args.args[0],
             "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -434,6 +435,19 @@ class AnalisisInventarioApiTests(TestCase):
         self.assertEqual(len(payload["contents"][0]["parts"]), 1)
         self.assertEqual(list(payload["contents"][0]["parts"][0]), ["text"])
         self.assertIn("Teclado", payload["contents"][0]["parts"][0]["text"])
+        self.assertEqual(
+            json.loads(
+                payload["contents"][0]["parts"][0]["text"].split(
+                    "Productos: ", 1
+                )[1]
+            ),
+            [{
+                "nombre": "Teclado",
+                "categoria": "General",
+                "precio": "20.00",
+                "stock": 4,
+            }],
+        )
 
     @patch("inventario.api_views.requests.post")
     @patch.dict("os.environ", {"GEMINI_API_KEY": "test-key"})

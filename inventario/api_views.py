@@ -118,10 +118,10 @@ class AnalisisInventarioView(APIView):
 
             inventory = [
                 {
-                    field.name: str(getattr(producto, field.name))
-                    if field.name in {"precio", "fecha_creacion", "fecha_actualizacion"}
-                    else getattr(producto, field.name)
-                    for field in Producto._meta.fields
+                    "nombre": producto.nombre,
+                    "categoria": producto.categoria,
+                    "precio": str(producto.precio),
+                    "stock": producto.stock,
                 }
                 for producto in productos
             ]
@@ -154,7 +154,7 @@ class AnalisisInventarioView(APIView):
                 "gemini-3.5-flash-lite:generateContent",
                 json={"contents": [{"parts": [{"text": prompt}]}]},
                 headers={"x-goog-api-key": api_key},
-                timeout=8,
+                timeout=(5, 25),
             )
             if not upstream.ok:
                 return _gemini_http_error_response(
