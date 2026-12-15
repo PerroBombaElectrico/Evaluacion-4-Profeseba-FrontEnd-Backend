@@ -1,236 +1,133 @@
-# Evaluación 3 - API REST de inventario y control de ventas
+# Evaluación Sumativa 4 (ES04) — Inventario y ventas
 
-## Descripción del sistema
+Aplicación Django para administrar productos y ventas, exponer una API REST protegida con JWT y consultar el inventario desde un cliente web. ES04 agrega gráficos calculados desde la API y dos operaciones de IA contextual: análisis de inventario y chatbot.
 
-Aplicación web desarrollada con Django para gestionar productos y ventas de una pequeña tienda. El sistema incluye:
+## Funcionalidades
 
-- CRUD de productos.
-- Registro de ventas con varios productos.
-- Cálculo automático de subtotales y totales.
-- Control de stock con validación de disponibilidad.
-- Reporte de ventas por rango de fechas.
-- Administración con Django Admin.
-- Configuración para entornos de desarrollo y producción.
-- API REST con Django REST Framework, ViewSets y Routers.
-- Autenticación JWT y cliente web consumidor.
+- CRUD de `Producto`, `Venta` y `DetalleVenta`, con serializers y rutas REST.
+- Inicio de sesión JWT y operaciones de API protegidas por `IsAuthenticated`.
+- Validaciones de precio, unidades y stock; cálculo de subtotales y total de venta en el backend.
+- Cliente de gráficos en `templates/inventario/cliente.html`, servido por Django en `/cliente/` cuando `DEBUG=True`. Chart.js dibuja stock por producto (barra) y valor de inventario (`precio × stock`, dona). Los datos llegan de `GET /api/productos/`; los filtros actualizan ambos gráficos y destacan el stock crítico menor que 10.
+- `POST /api/analisis-inventario/` calcula métricas desde los productos persistidos y solicita a Gemini alertas de stock, productos de mayor valor y recomendaciones.
+- `POST /api/chat-inventario/` envía a Gemini el mensaje, historial validado y contexto del inventario actual. El endpoint de chat existe en la API; el cliente HTML actual incluye gráficos y análisis, no una interfaz de chat.
+- Catálogo de demostración idempotente: 30 productos en cinco categorías. `GET /api/productos/` agrega los datos de muestra si el inventario tiene menos de 25 productos, por lo que la base de demostración no debe confundirse con datos de una tienda real.
+- Django Admin, vistas HTML tradicionales para el flujo de inventario/ventas, filtros y reporte de ventas.
 
-## Tecnologías utilizadas
+### Integración de Gemini y seguridad
 
-- Python 3.12+
-- Django 5.x
-- PostgreSQL (producción)
-- SQLite (desarrollo local)
-- HTML + CSS + Django templates
-- WhiteNoise para archivos estáticos
-- PostgreSQL driver: `psycopg`
-- Variables de entorno con `python-dotenv`
-- Configuración regional de Chile: español de Chile, zona horaria de Santiago y pesos chilenos (CLP)
-- Django REST Framework y Simple JWT.
-- django-cors-headers.
+El backend realiza las solicitudes REST a Google Gemini con `requests`. La credencial `GEMINI_API_KEY` se lee en el servidor y se envía en el encabezado `x-goog-api-key`; no se incluye en el HTML ni en el navegador. Las rutas de IA requieren JWT. El backend usa tiempos de espera y redacta credenciales conocidas al registrar o devolver errores del proveedor.
 
-## Instalación local
+El código configura el modelo `gemini-3.5-flash-lite` en `inventario/api_views.py`. Aunque Gemini 2.5 Flash fue el modelo solicitado originalmente, Google lo marcó como obsoleto y enruta sus solicitudes al modelo de reemplazo Gemini 3.5 Flash-Lite; el proyecto usa ese identificador directamente. Consulta la [documentación oficial de Gemini 2.5 Flash](https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash).
 
-1. Clona el repositorio.
-2. Crea un entorno virtual:
+Para análisis, el backend elimina cercos Markdown del tipo ```` ```json ```` y valida el resultado con `json.loads`, además de comprobar que existan `resumen` (texto) y las listas `alertas_stock`, `productos_mayor_valor` y `recomendaciones`. El chatbot devuelve texto en `respuesta`; no se interpreta como JSON.
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    Browser["Cliente web<br/>/cliente/ · Chart.js"]
+    Django["Backend Django + DRF<br/>JWT · serializers · lógica"]
+    DB[("Supabase<br/>PostgreSQL")]
+    Gemini["Google Gemini API<br/>gemini-3.5-flash-lite"]
+
+    Browser -->|"HTTPS + Bearer JWT<br/>JSON; campos expuestos por la API"| Django
+    Django -->|"DATABASE_URL por entorno<br/>conexión PostgreSQL"| DB
+    Django -->|"HTTPS · x-goog-api-key<br/>clave solo en backend"| Gemini
+    Gemini -->|"texto / JSON generado"| Django
+    Django -->|"respuesta filtrada"| Browser
+    Browser -. "Sin acceso a la clave Gemini<br/>ni conexión directa a PostgreSQL" .-> Gemini
+```
+
+El navegador no recibe `DATABASE_URL` ni `GEMINI_API_KEY`; JWT controla el acceso a la API, pero CORS no reemplaza autenticación ni autorización. **Advertencia de configuración actual:** `config/settings.py` tiene `CORS_ALLOW_ALL_ORIGINS = True`. Antes de una exposición pública, cámbialo a `False`, restringe `CORS_ALLOWED_ORIGINS` y revisa también `CORS_ALLOWED_ORIGIN_REGEXES`. `CSRF_TRUSTED_ORIGINS` se configura por separado para los flujos que usan CSRF.
+
+## Tecnologías y estructura
+
+- Python 3.12+, Django 5.2, Django REST Framework y Simple JWT.
+- `inventario/`: modelos, serializers, ViewSets, endpoints de IA, vistas HTML, semilla y pruebas.
+- `config/`: ajustes Django y rutas principales.
+- `templates/inventario/`: cliente JS/Chart.js y plantillas HTML.
+- `api/index.py` y `vercel.json`: punto de entrada Python y enrutamiento del despliegue Vercel.
+- PostgreSQL en producción a través de `DATABASE_URL` (por ejemplo, Supabase); SQLite local si `DEBUG=True` o `DATABASE_URL` está vacía.
+- WhiteNoise sirve estáticos de Django.
+
+## Rutas activas
+
+Todas las rutas `/api/` que usan datos requieren `Authorization: Bearer <access_token>`, salvo la obtención y renovación de tokens. Los ViewSets tienen permiso `IsAuthenticated`.
+
+| Método | Ruta | Acceso / descripción |
+|---|---|---|
+| `GET` | `/` | Estado informativo del servicio. |
+| `GET` | `/favicon.ico` | Icono SVG. |
+| `GET` | `/admin/` | Administración Django; requiere cuenta autorizada. |
+| `POST` | `/api/token/` | Obtiene pares JWT `access` y `refresh` con `username` y `password`. |
+| `POST` | `/api/token/refresh/` | Obtiene un nuevo `access` con `refresh`. |
+| `GET` | `/api/me/` | Devuelve `is_staff` e `is_superuser`. |
+| `GET`, `POST` | `/api/productos/` | Lista/crea productos. El listado puede cargar la semilla si hay menos de 25. |
+| `GET`, `PUT`, `PATCH`, `DELETE` | `/api/productos/<id>/` | Consulta, reemplaza, actualiza parcialmente o elimina un producto. |
+| `GET`, `POST` | `/api/ventas/` | Lista/crea ventas por la API. |
+| `GET`, `PUT`, `PATCH`, `DELETE` | `/api/ventas/<id>/` | Operaciones de detalle sobre una venta. |
+| `GET`, `POST` | `/api/detalles-venta/` | Lista/crea detalles de venta. |
+| `GET`, `PUT`, `PATCH`, `DELETE` | `/api/detalles-venta/<id>/` | Operaciones de detalle sobre una línea de venta. |
+| `POST` | `/api/analisis-inventario/` | Análisis de inventario con Gemini; requiere JWT, inventario no vacío y `GEMINI_API_KEY`. |
+| `POST` | `/api/chat-inventario/` | Chat contextual con Gemini; requiere JWT y JSON con `mensaje`; admite `historial`. |
+| `GET` | `/api/` | Índice del router DRF. |
+
+Con `DEBUG=True` también se montan `/accounts/login/`, `/accounts/logout/` y las vistas HTML de inventario/ventas de `inventario/urls.py`: `/`, `/cliente/`, `/productos/`, `/productos/nuevo/`, `/productos/<id>/`, `/productos/<id>/editar/`, `/productos/<id>/eliminar/`, `/ventas/`, `/ventas/crear/`, `/ventas/<id>/`, `/ventas/<id>/editar/`, `/ventas/<id>/eliminar/` y `/reportes/ventas/`. Las vistas CRUD HTML requieren sesión y usuario `is_staff`. La app `llm/urls.py` no se incluye en `config/urls.py`, por lo tanto sus rutas no están activas.
+
+## Variables de entorno
+
+La plantilla [`.env.example`](.env.example) contiene nombres y valores de ejemplo únicamente; no agregues secretos ni credenciales reales al repositorio. Copia esa plantilla a `.env` y completa tus valores localmente. Variables leídas por `config/settings.py` y la integración Gemini:
+
+| Variable | Propósito |
+|---|---|
+| `SECRET_KEY` | Clave de Django. Usa un valor aleatorio privado fuera de desarrollo. |
+| `DEBUG` | `True` selecciona modo desarrollo/SQLite; en producción debe ser `False`. |
+| `ALLOWED_HOSTS` | Hosts Django aceptados, separados por comas. |
+| `DATABASE_URL` | URL PostgreSQL para producción; puede omitirse en desarrollo para usar `db.sqlite3`. No publiques usuario/contraseña. |
+| `CSRF_TRUSTED_ORIGINS` | Orígenes HTTPS/HTTP confiables para CSRF, separados por comas. |
+| `CORS_ALLOWED_ORIGINS` | Orígenes del cliente; separados por comas. Con la configuración actual CORS igualmente permite todos los orígenes (ver advertencia de seguridad). |
+| `GEMINI_API_KEY` | Clave privada de Google Gemini; solo se configura en backend/secret manager. |
+| `SECURE_SSL_REDIRECT`, `SECURE_HSTS_SECONDS` | Opciones adicionales de HTTPS/HSTS. |
+
+Para Vercel agrega las variables en la configuración privada del proyecto, nunca en el HTML o en commits. Para usar PostgreSQL/Supabase, configura `DEBUG=False` y `DATABASE_URL` con la URL provista por Supabase. Revisa los límites y la política de pausa del plan que uses antes de depender de él en producción.
+
+## Instalación y ejecución local
+
+Requiere Python 3.12 o posterior.
 
 ```bash
 python -m venv .venv
 ```
 
-3. Activa el entorno virtual:
-
-Windows PowerShell:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
-
-Linux/macOS:
-
-```bash
-source .venv/bin/activate
-```
-
-4. Instala las dependencias:
+Activa el entorno: PowerShell `.\.venv\Scripts\Activate.ps1`; Linux/macOS `source .venv/bin/activate`.
 
 ```bash
 pip install -r requirements.txt
 ```
 
-5. Crea un archivo `.env` a partir de `.env.example`:
-
-```bash
-copy .env.example .env
-```
-
-O en Linux/macOS:
-
-```bash
-cp .env.example .env
-```
-
-6. Ajusta variables de entorno si es necesario.
-
-## Configuración de variables de entorno
-
-El proyecto usa variables en `.env`:
-
-```env
-SECRET_KEY=tu-clave-secreta
-DEBUG=True
-ALLOWED_HOSTS=localhost,127.0.0.1
-DATABASE_URL=sqlite:///db.sqlite3
-CSRF_TRUSTED_ORIGINS=http://localhost:8000,http://127.0.0.1:8000
-CORS_ALLOWED_ORIGINS=http://localhost:5500,http://127.0.0.1:5500,http://localhost:8000,http://127.0.0.1:8000
-GEMINI_API_KEY=tu-clave-de-gemini
-```
-
-Para producción con PostgreSQL, usa una línea como esta:
-
-```env
-DATABASE_URL=postgresql://usuario:password@host:5432/nombre_bd
-DEBUG=False
-ALLOWED_HOSTS=miapp.onrender.com
-CSRF_TRUSTED_ORIGINS=https://miapp.onrender.com
-CORS_ALLOWED_ORIGINS=https://mi-frontend.vercel.app,https://mi-cliente.com,https://miapp.onrender.com
-GEMINI_API_KEY=tu-clave-de-gemini
-```
-
-## Migraciones
+Copia `.env.example` como `.env` (PowerShell: `Copy-Item .env.example .env`; Linux/macOS: `cp .env.example .env`), edítalo y asigna una `SECRET_KEY` local. Luego:
 
 ```bash
 python manage.py migrate
-```
-
-## Cargar inventario de muestra
-
-Ejecuta el comando desde la raíz del proyecto para agregar 30 productos variados de tecnología, oficina, papelería, redes y equipamiento:
-
-```bash
+python manage.py createsuperuser --username demo_evaluacion
 python manage.py seed_inventario
-```
-
-El comando omite los productos que ya existan con el mismo nombre y no modifica sus datos. Incluye varios productos con stock crítico para probar las alertas de reposición.
-
-La API también ejecuta esta carga idempotente automáticamente al consultar `GET /api/productos/` cuando hay menos de 25 productos. No requiere acceso a archivos `.env` del entorno local. El cliente ofrece filtros por categoría que se combinan con búsqueda y stock para actualizar la tabla, indicadores y gráficos.
-
-## Crear superusuario
-
-```bash
-python manage.py createsuperuser
-```
-
-## Ejecutar el servidor
-
-```bash
 python manage.py runserver
 ```
 
-La API estará disponible en:
+Abre `http://127.0.0.1:8000/cliente/` para el cliente de API y gráficos; `/` es el dashboard Django y `/admin/` el panel administrativo. La semilla crea 30 productos de muestra y es idempotente. El análisis y chat necesitan una clave Gemini válida; las pruebas automatizadas simulan las respuestas de Gemini y no necesitan consumir la API externa.
 
-```text
-http://127.0.0.1:8000/api/
-```
+### Cuenta de demostración
 
-Para servir el cliente estático de forma local (puerto permitido por CORS):
+`demo_evaluacion` es el nombre de usuario de demostración sugerido, no una cuenta ni contraseña incorporada al código. Créala en local con el comando anterior y define su contraseña de forma interactiva. No se publica una contraseña compartida ni se debe reutilizar una credencial personal en el video o en producción.
 
-```bash
-python -m http.server 5500 --directory frontend
-```
+## Producción
 
-Abre `http://localhost:5500`; cambia `API_BASE_URL` en `frontend/config.js` a `http://127.0.0.1:8000` para desarrollo local.
+- Frontend / cliente de evaluación indicado: <https://evaluacion-4-profeseba-front-end-ba.vercel.app>
+- Backend Vercel usado actualmente por el cliente HTML: <https://evaluacion-4-profeseba-front-end-backend-7j62agmcc-wayando.vercel.app>
+- El `vercel.json` del repositorio enruta las solicitudes al handler Python `api/index.py`. El cliente de gráficos se entrega desde la ruta Django `/cliente/`, no desde una carpeta `frontend/` separada.
+- **Video demostrativo:** [Agregar enlace aquí](#).
 
-## API REST y autenticación JWT
-
-La API expone los modelos de inventario mediante rutas RESTful protegidas:
-
-| Recurso | Endpoint |
-|---|---|
-| Productos | `/api/productos/` |
-| Ventas | `/api/ventas/` |
-| Detalles de venta | `/api/detalles-venta/` |
-
-El backend expone una respuesta de estado en `GET /` y el icono en `GET /favicon.ico`.
-
-Los tokens se obtienen y renuevan mediante:
-
-- `POST /api/token/`
-- `POST /api/token/refresh/`
-- `GET /api/me/` (requiere JWT; devuelve los indicadores `is_staff` e `is_superuser`)
-- `POST /api/analisis-inventario/` (requiere JWT y la variable `GEMINI_API_KEY`)
-- `POST /api/chat-inventario/` (requiere JWT; recibe `mensaje` y el `historial` opcional para consultar el inventario con Gemini)
-
-Los endpoints de datos requieren el encabezado:
-
-```http
-Authorization: Bearer <access_token>
-```
-
-El panel de Django está disponible en `/admin/` y permite crear y gestionar usuarios con una cuenta autorizada de staff o superusuario. El frontend muestra el enlace **Panel Admin** solo después de comprobar esos permisos mediante `GET /api/me/`; el panel solicita inicio de sesión Django por separado.
-
-La variable `CORS_ALLOWED_ORIGINS` debe incluir los orígenes exactos desde los que se servirá el cliente web, tanto en desarrollo como en producción. No se habilitan orígenes arbitrarios con `*`.
-
-## Cliente estático desacoplado y despliegue en Vercel
-
-El cliente independiente está en `frontend/` y consume la API exclusivamente por HTTP/JSON. Ajusta `API_BASE_URL` en `frontend/config.js` para apuntar al dominio de la API. Despliega el proyecto frontend en Vercel con `frontend` como **Root Directory** y sin build command ni output directory; para GitHub Pages, publica el contenido de esa carpeta.
-
-En el proyecto Vercel del backend, conserva el Root Directory en la raíz del repositorio y configura `SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, `DATABASE_URL`, `GEMINI_API_KEY` y `CORS_ALLOWED_ORIGINS`. En esta última variable agrega el origen exacto del frontend desplegado (sin rutas), además de `http://localhost:5500,http://127.0.0.1:5500` si pruebas el cliente localmente. El frontend no necesita variables secretas: solo edita `API_BASE_URL` en `frontend/config.js`.
-
-Con `DEBUG=False`, el backend publica la API, `/admin/` y una respuesta informativa en `/`; las rutas de interfaz Django existentes se conservan solo para desarrollo local.
-
-El cliente usa `sessionStorage` para los tokens, que se eliminan al cerrar sesión o al invalidarse la autenticación. Al ser una aplicación estática, los tokens no pueden guardarse en cookies `HttpOnly`; sirve siempre el frontend por HTTPS y evita incluir secretos del backend en los archivos estáticos.
-
-## Pruebas de la API con cURL
-
-### Consultar sin token
-
-Esta solicitud debe responder con `401 Unauthorized`:
-
-```bash
-curl -i http://127.0.0.1:8000/api/productos/
-```
-
-### Obtener un token JWT
-
-Reemplaza `admin` y `tu-contraseña` por las credenciales de un usuario de Django:
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/token/ ^
-  -H "Content-Type: application/json" ^
-  -d "{\"username\":\"admin\",\"password\":\"tu-contraseña\"}"
-```
-
-En Linux/macOS, usa `\` al final de cada línea:
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/token/ \
-  -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"tu-contraseña"}'
-```
-
-La respuesta contiene `access` y `refresh`. Usa el valor de `access` para consultar los datos:
-
-```bash
-curl -i http://127.0.0.1:8000/api/productos/ ^
-  -H "Authorization: Bearer <access_token>"
-```
-
-En Linux/macOS:
-
-```bash
-curl -i http://127.0.0.1:8000/api/productos/ \
-  -H "Authorization: Bearer <access_token>"
-```
-
-### Renovar el token
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/token/refresh/ ^
-  -H "Content-Type: application/json" ^
-  -d "{\"refresh\":\"<refresh_token>\"}"
-```
-
-El cliente independiente de `frontend/` gestiona el login y la renovación JWT, además del CRUD de productos, el análisis de inventario y el chat con el asistente de inventario en `chat.html`.
+Las URLs pueden cambiar según el despliegue activo; comprueba que las variables de CORS/CSRF y la URL de API coincidan con los dominios vigentes. Vercel Functions pueden tener cold starts y límites de duración; las llamadas a Gemini tienen timeout configurado en la vista (25 s para análisis y 8 s para chat), además del tiempo de ejecución de la plataforma.
 
 ## Pruebas
 
@@ -238,90 +135,8 @@ El cliente independiente de `frontend/` gestiona el login y la renovación JWT, 
 python manage.py test
 ```
 
-## Publicación en GitHub
+Los ejemplos manuales verificables, sus requisitos y respuestas esperadas están en [`PRUEBAS_API.md`](PRUEBAS_API.md). La evaluación de valor, costos y limitaciones está en [`INFORME_VALOR.md`](INFORME_VALOR.md).
 
-```bash
-git init
-git add .
-git commit -m "Entrega ES02"
-git branch -M main
-git remote add origin <URL_DEL_REPOSITORIO>
-git push -u origin main
-```
+## Declaración de Uso de IA Generativa
 
-## PostgreSQL en producción
-
-Se recomienda usar PostgreSQL en producción para la parte de entrega final. Ejemplo de conexión:
-
-```env
-DATABASE_URL=postgresql://usuario:password@host:5432/nombre_bd
-```
-
-## Despliegue en la nube
-
-### Importante sobre Vercel
-
-Vercel no es una opción recomendada para un proyecto Django tradicional con servidor WSGI y PostgreSQL, salvo que se configure con un servicio externo o una estructura específica. Tiene limitaciones para apps Django clásicas que requieren:
-
-- servidor WSGI o ASGI de Django,
-- migraciones y manejo de estáticos,
-- configuración de `collectstatic`,
-- un runtime de app server que no siempre encaja con proyectos Django tradicionales.
-
-Por eso, para esta entrega la recomendación es usar un servicio compatible, por ejemplo:
-
-- Render
-- Railway
-- Fly.io
-- PythonAnywhere
-
-La configuración recomendada es:
-
-1. Subir el proyecto a GitHub.
-2. Conectar el repositorio a Render/Railway.
-3. Añadir la base PostgreSQL.
-4. Configurar variables de entorno.
-5. Ejecutar migraciones y `collectstatic`.
-6. Habilitar HTTPS.
-
-## Lista de comprobación Evaluación 3
-
-- [x] Proyecto reutilizado y estructura organizada.
-- [x] Modelo `Producto` con validaciones.
-- [x] Modelo `Venta` con total calculado.
-- [x] Modelo `DetalleVenta` con relación y subtotal.
-- [x] CRUD completo de productos.
-- [x] Registro de ventas con multiplicidad de productos.
-- [x] Validación de stock y consistencia.
-- [x] Cálculo de total y subtotales en servidor.
-- [x] Paginación y búsqueda.
-- [x] Reporte por rango de fechas.
-- [x] Django Admin personalizado.
-- [x] Variables de entorno y `.env.example`.
-- [x] Configuración de despliegue y WhiteNoise.
-- [x] Pruebas automatizadas.
-- [x] README en español.
-- [x] API REST con serializers, ViewSets y Router.
-- [x] Autenticación JWT con permisos `IsAuthenticated`.
-- [x] CORS configurado para desarrollo y producción.
-- [x] Cliente web con `fetch`, Bearer token, tarjetas y Skeleton Loader.
-- [x] Ejemplos cURL con y sin token.
-
-## Guion breve de presentación
-
-"Este proyecto es una aplicación de control de ventas para una pequeña tienda. Permite gestionar productos, registrar ventas con varios artículos, validar stock y consultar reportes por fecha. La solución está desarrollada con Django, usa SQLite en desarrollo y PostgreSQL en producción, y conserva buenas prácticas como validaciones del lado del servidor, transacciones y control de stock. Además, tiene administración personalizada con Django Admin y está preparada para desplegarse en un servicio compatible como Render o Railway."
-
-## Nota final
-
-La lógica principal está enfocada en un flujo realista y seguro de ventas, evitando confiar en valores enviados desde el navegador y calculando los totales en el servidor.
-
-## Declaración de Uso de Inteligencia Artificial
-
-En el desarrollo de este proyecto se utilizaron herramientas de inteligencia artificial generativa como apoyo técnico, manteniendo la supervisión y validación humana en cada etapa:
-
-* **Herramientas utilizadas:**
-  * **GitHub Copilot (modo Agent):** Apoyo en la refactorización de lógica frontend (`app.js`, `styles.css`), implementación de la barra de filtros por categoría sincronizada con Chart.js, generación del catálogo semilla multicategoría (`seed_inventario.py`) y actualización de pruebas unitarias.
-  * **Google Gemini (conversacional y API `gemini-3.5-flash-lite`):** Apoyo en el diseño de arquitectura REST, depuración de estados HTTP, estructuración de documentación técnica y motor conversacional integrado en el endpoint `/api/chat-inventario/`.
-* **Proceso de validación y control:**
-  * Todo código sugerido fue inspeccionado manualmente antes de integrarse al repositorio, asegurando el aislamiento de secretos en variables de entorno (`.env`) y la compatibilidad con el esquema de PostgreSQL en Supabase.
-  * Se ejecutaron pruebas unitarias en Django, verificación de endpoints mediante `curl` (`200 OK`, `400 Bad Request`, `401 Unauthorized`) y pruebas funcionales de interfaz directamente sobre el despliegue en Vercel.
+Se utilizó inteligencia artificial generativa como apoyo durante el desarrollo, la depuración y la elaboración de esta documentación. El autor revisó y validó los resultados antes de incorporarlos, contrastándolos con el código, las pruebas y el comportamiento esperado del proyecto; la responsabilidad por la versión entregada corresponde al autor.
